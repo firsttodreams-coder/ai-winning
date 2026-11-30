@@ -888,6 +888,7 @@ async function queueCatalogImport(rows,kind,targetId,statusId){
  if(!normalizedRows.length){target.innerHTML="";return false;}
  const existingPending=pendingCatalogImports[kind];
  const previousRows=existingPending?existingPending.previousRows:(kind==="supplier"?supplierCatalogRows:marketCatalogRows);
+ if(existingPending&&existingPending.targetId!==targetId){const previousTarget=$(existingPending.targetId);if(previousTarget)previousTarget.innerHTML="";}
  const savedAt=new Date().toISOString();
  let snapshot,storageReadable=true;
  try{
