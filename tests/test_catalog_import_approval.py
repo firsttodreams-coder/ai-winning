@@ -74,3 +74,4 @@ def test_queue_only_reads_existing_catalogue_and_marks_unreadable_history_unknow
     assert "supplierCatalogStore(\"readwrite\"" not in queue
     assert "marketplaceCatalogStore(\"readwrite\"" not in queue
     assert "pendingCatalogImports[kind]" in queue
+    assert "previousTarget.innerHTML=\"\"" in queue
