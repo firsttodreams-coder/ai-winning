@@ -936,8 +936,6 @@ function bindCatalogImportReview(targetId){
   else if(button.dataset.catalogImportAction==="cancel")cancelCatalogImport(kind);
  });
 }
-bindCatalogImportReview("catalogImportReview");
-bindCatalogImportReview("supplierCatalogImportReview");
 function catalogPriceHistoryChartHtml(history,row,t){
  const groups=new Map();
  history.forEach(entry=>{
@@ -1007,6 +1005,8 @@ $("runSupplierCatalogImport").addEventListener("click",async()=>{
 });
 renderSavedSupplierCatalog();
 renderSavedMarketplaceCatalog();
+bindCatalogImportReview("catalogImportReview");
+bindCatalogImportReview("supplierCatalogImportReview");
 let supplierCatalogRows=null,marketCatalogRows=null;
 function parseCatalogFile(text,which){
  const rows=parseSupplierQuoteCsv(text.replace(/^\ufeff/,""));
