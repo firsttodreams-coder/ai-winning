@@ -117,6 +117,7 @@ footer{text-align:center;color:var(--muted);padding:32px 15px;font-size:13px}
 </div>
 <button id="runSupplierCatalogImport" type="button" data-i18n="supplierCatalogImportButton">Validate and preview catalog</button>
 <p id="supplierCatalogImportStatus" class="discovery-note" role="status" aria-live="polite"></p>
+<div id="supplierCatalogImportReview" class="results" aria-live="polite"></div>
 <div id="supplierCatalogImportResults" class="economics-results" aria-live="polite"></div>
 <div class="actions"><button id="refreshSavedSupplierCatalog" type="button" class="secondary" data-i18n="supplierCatalogSavedRefresh">Refresh saved catalog</button><button id="exportSavedSupplierCatalog" type="button" class="secondary" data-i18n="supplierCatalogSavedExport">Export saved catalog CSV</button><button id="clearSavedSupplierCatalog" type="button" class="secondary" data-i18n="supplierCatalogSavedClear">Clear saved catalog</button></div>
 <p id="savedSupplierCatalogStatus" class="discovery-note" role="status" aria-live="polite"></p><div id="savedSupplierCatalogResults" class="economics-results" aria-live="polite"></div>
@@ -177,6 +178,7 @@ footer{text-align:center;color:var(--muted);padding:32px 15px;font-size:13px}
 </div>
 <button id="matchCatalogs" type="button" data-i18n="catalogMatchButton">Find product matches</button>
 <div id="catalogMatchStatus" class="discovery-note" role="status" aria-live="polite"></div>
+<div id="catalogImportReview" class="results" aria-live="polite"></div>
 <div id="catalogMatchResults" class="results" aria-live="polite"></div>
 <div class="actions"><button id="useSavedSupplierCatalog" type="button" class="secondary" data-i18n="catalogUseSavedSupplier">Use saved supplier catalog for matching</button><button id="useSavedMarketplaceCatalog" type="button" class="secondary" data-i18n="catalogUseSavedMarketplace">Use saved marketplace catalog for matching</button></div>
 <p id="savedCatalogMatchStatus" class="discovery-note" role="status" aria-live="polite"></p>
@@ -872,6 +874,69 @@ function catalogPriceChangeLabel(row,priceField,t){
 async function saveSupplierCatalogSafely(rows,savedAt){try{const existing=await supplierCatalogStore("readonly","all"),snapshot=buildCatalogImportSnapshot(rows,existing,"supplier",savedAt);await supplierCatalogStore("readwrite","put",snapshot.records);return {saved:true,summary:snapshot.summary};}catch(error){console.warn("Supplier catalog preview could not be saved in this browser",error);return false;}}
 async function saveMarketplaceCatalogSafely(rows,savedAt,country,currency){try{const existing=await marketplaceCatalogStore("readonly","all"),snapshot=buildCatalogImportSnapshot(rows.map(row=>({...row,country,currency})),existing,"marketplace",savedAt);await marketplaceCatalogStore("readwrite","put",snapshot.records);return {saved:true,summary:snapshot.summary};}catch(error){console.warn("Marketplace catalog preview could not be saved in this browser",error);return false;}}
 const supplierCatalogEscape=value=>String(value??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+const pendingCatalogImports={supplier:null,marketplace:null};
+function catalogImportReviewMarkup(snapshot,kind,storageReadable){
+ const t=translations[language],priceField=kind==="supplier"?"product_cost":"marketplace_price";
+ const title=kind==="supplier"?(language==="ur"?"سپلائر کیٹلاگ کا جائزہ":"Review supplier catalogue"):(language==="ur"?"مارکیٹ پلیس کیٹلاگ کا جائزہ":"Review marketplace catalogue");
+ const rows=snapshot.records||[];
+ const warning=storageReadable?"":(language==="ur"?"محفوظ کیٹلاگ نہیں پڑھا جا سکا؛ پرانی قیمتوں سے موازنہ دستیاب نہیں۔ منظوری پر دوبارہ کوشش ہوگی۔":"Saved catalogue could not be read; previous-price comparison is unavailable. Storage will be retried on approval.");
+ return '<section class="supplier-card"><h4>'+supplierCatalogEscape(title)+'</h4><p class="meta">'+supplierCatalogEscape(catalogImportSummaryText(snapshot.summary,t))+'</p>'+(warning?'<p class="discovery-note">'+supplierCatalogEscape(warning)+'</p>':"")+'<div class="table-wrap"><table><thead><tr><th>Product</th><th>ID</th><th>Price</th><th>Status</th></tr></thead><tbody>'+rows.map(row=>'<tr><td>'+supplierCatalogEscape(row.title)+'</td><td>'+supplierCatalogEscape(row.product_id)+'</td><td>'+supplierCatalogEscape(row[priceField]===null||row[priceField]===undefined?"—":(row.currency||"")+" "+row[priceField])+'</td><td>'+supplierCatalogEscape(catalogPriceChangeLabel(row,priceField,t))+'</td></tr>').join("")+'</tbody></table></div><div class="actions"><button type="button" data-catalog-import-action="approve" data-catalog-import-kind="'+kind+'">'+supplierCatalogEscape(language==="ur"?"منظور کریں اور محفوظ کریں":"Approve and save")+'</button><button type="button" class="secondary" data-catalog-import-action="cancel" data-catalog-import-kind="'+kind+'">'+supplierCatalogEscape(language==="ur"?"منسوخ کریں":"Cancel")+'</button></div></section>';
+}
+async function queueCatalogImport(rows,kind,targetId,statusId){
+ if(kind!=="supplier"&&kind!=="marketplace")throw new Error("Unknown catalogue type");
+ const target=$(targetId),status=$(statusId),normalizedRows=rows.map(row=>({...row}));
+ if(!normalizedRows.length){target.innerHTML="";return false;}
+ const existingPending=pendingCatalogImports[kind];
+ const previousRows=existingPending?existingPending.previousRows:(kind==="supplier"?supplierCatalogRows:marketCatalogRows);
+ if(existingPending&&existingPending.targetId!==targetId){const previousTarget=$(existingPending.targetId);if(previousTarget)previousTarget.innerHTML="";}
+ const savedAt=new Date().toISOString();
+ let snapshot,storageReadable=true;
+ try{
+  const existing=kind==="supplier"?await supplierCatalogStore("readonly","all"):await marketplaceCatalogStore("readonly","all");
+  snapshot=buildCatalogImportSnapshot(normalizedRows,existing,kind,savedAt);
+ }catch(error){
+  storageReadable=false;
+  snapshot={records:normalizedRows.map(row=>({...row,price_change_status:"price_unavailable",previous_price:null,price_change_amount:null,price_change_percent:null})),summary:{newCount:0,priceChangedCount:0,samePriceCount:0,uncomparedCount:normalizedRows.length}};
+ }
+ pendingCatalogImports[kind]={rows:normalizedRows,savedAt,targetId,statusId,storageReadable,previousRows};
+ if(kind==="supplier")supplierCatalogRows=null;else marketCatalogRows=null;
+ target.innerHTML=catalogImportReviewMarkup(snapshot,kind,storageReadable);
+ status.textContent=language==="ur"?"جائزہ درکار ہے — منظوری سے پہلے کوئی ڈیٹا محفوظ نہیں ہوگا۔":"Review required — no catalogue data has been saved yet.";
+ return true;
+}
+async function approveCatalogImport(kind){
+ const pending=pendingCatalogImports[kind];if(!pending)return false;
+ const status=$(pending.statusId),t=translations[language];
+ status.textContent=language==="ur"?"کیٹلاگ محفوظ ہو رہا ہے…":"Saving approved catalogue…";
+ const saved=kind==="supplier"?await saveSupplierCatalogSafely(pending.rows,pending.savedAt):await saveMarketplaceCatalogSafely(pending.rows,pending.savedAt,pending.rows[0]?.country,pending.rows[0]?.currency);
+ if(!saved){
+  status.textContent=language==="ur"?"محفوظ نہیں ہو سکا؛ جائزہ برقرار ہے۔ اسٹوریج چیک کرکے دوبارہ کوشش کریں۔":"Could not save the catalogue; the review is still available. Check browser storage and retry.";
+  return false;
+ }
+ if(kind==="supplier"){supplierCatalogRows=pending.rows;await renderSavedSupplierCatalog();}
+ else{marketCatalogRows=pending.rows;await renderSavedMarketplaceCatalog();}
+ $(pending.targetId).innerHTML="";
+ pendingCatalogImports[kind]=null;
+ status.textContent=(language==="ur"?"کیٹلاگ منظور اور محفوظ ہوگیا۔":"Catalogue approved and saved.")+catalogImportSummaryText(saved.summary,t);
+ return true;
+}
+function cancelCatalogImport(kind){
+ const pending=pendingCatalogImports[kind];if(!pending)return false;
+ if(kind==="supplier")supplierCatalogRows=pending.previousRows;else marketCatalogRows=pending.previousRows;
+ $(pending.targetId).innerHTML="";
+ $(pending.statusId).textContent=language==="ur"?"درآمد منسوخ ہوگئی؛ محفوظ کیٹلاگ میں کوئی تبدیلی نہیں ہوئی۔":"Import cancelled; the saved catalogue was not changed.";
+ pendingCatalogImports[kind]=null;
+ return true;
+}
+function bindCatalogImportReview(targetId){
+ $(targetId).addEventListener("click",event=>{
+  const button=event.target.closest("[data-catalog-import-action]");
+  if(!button)return;
+  const kind=button.dataset.catalogImportKind;
+  if(button.dataset.catalogImportAction==="approve")approveCatalogImport(kind);
+  else if(button.dataset.catalogImportAction==="cancel")cancelCatalogImport(kind);
+ });
+}
 function catalogPriceHistoryChartHtml(history,row,t){
  const groups=new Map();
  history.forEach(entry=>{
@@ -932,18 +997,17 @@ $("runSupplierCatalogImport").addEventListener("click",async()=>{
   const response=await fetch("https://ai-winning.firsttodreams.workers.dev/api/v1/supplier-catalog/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({supplier_id:$("supplierCatalogImportId").value.trim(),country,currency,csv_content:await file.text()})});
   const result=await response.json();
   if(!response.ok)throw new Error(result.detail||("API "+response.status));
-  const rows=result.products||[],savedAt=new Date().toISOString();
-  const saved=await saveSupplierCatalogSafely(rows,savedAt);
-  if(saved)await renderSavedSupplierCatalog();
-  else $("savedSupplierCatalogStatus").textContent=t.supplierCatalogSavedError;
-  status.textContent=result.imported_count+t.supplierCatalogImportSuccess+result.rejected_count+t.supplierCatalogImportRejected+(saved?catalogImportSummaryText(saved.summary,t):t.supplierCatalogSaveWarning);
-  box.innerHTML=rows.length?'<div class="table-wrap"><table><thead><tr><th>Product</th><th>SKU</th><th>Cost</th><th>Shipping</th><th>Stock</th><th>MOQ</th></tr></thead><tbody>'+rows.map(row=>'<tr><td>'+esc(row.title)+'</td><td>'+esc(row.sku||"—")+'</td><td>'+esc(row.currency+" "+row.product_cost)+'</td><td>'+esc(row.currency+" "+row.shipping_cost)+'</td><td>'+esc(row.stock_quantity??"—")+'</td><td>'+esc(row.moq??"—")+'</td></tr>').join("")+'</tbody></table></div>':"";
-  if(result.row_errors&&result.row_errors.length)box.innerHTML+='<p class="discovery-note">'+result.row_errors.map(row=>"Row "+row.row+": "+esc(row.error)).join("<br>")+'</p>';
+  const rows=(result.products||[]).map(row=>({...row,country:row.country||country,currency:row.currency||currency}));
+  const queued=await queueCatalogImport(rows,"supplier","supplierCatalogImportReview","supplierCatalogImportStatus");
+  status.textContent=result.imported_count+t.supplierCatalogImportSuccess+result.rejected_count+t.supplierCatalogImportRejected+(queued?(language==="ur"?" منظوری سے پہلے جائزہ لیں۔":" Review the rows before approving and saving."):(language==="ur"?" کوئی درست قطار محفوظ نہیں کی گئی۔":" No valid rows were saved."));
+  box.innerHTML=result.row_errors&&result.row_errors.length?'<p class="discovery-note">'+result.row_errors.map(row=>"Row "+row.row+": "+esc(row.error)).join("<br>")+'</p>':"";
  }catch(error){console.error(error);status.textContent=t.supplierCatalogImportError+" "+(error.message||"");}
  finally{button.disabled=false;}
 });
 renderSavedSupplierCatalog();
 renderSavedMarketplaceCatalog();
+bindCatalogImportReview("catalogImportReview");
+bindCatalogImportReview("supplierCatalogImportReview");
 let supplierCatalogRows=null,marketCatalogRows=null;
 function parseCatalogFile(text,which){
  const rows=parseSupplierQuoteCsv(text.replace(/^\ufeff/,""));
@@ -991,19 +1055,10 @@ async function loadCatalogCsv(inputId,which){
  const input=$(inputId),file=input.files&&input.files[0];if(!file)return;
  const status=$("catalogMatchStatus"),country=$("country").value,currency=$("econCurrency").value,t=translations[language];
  try{
-  const parsed=parseCatalogFile(await file.text(),which),rows=parsed.map(row=>({...row,country,currency})),savedAt=new Date().toISOString();
-  if(which==="supplier"){
-   supplierCatalogRows=rows;
-   const saved=await saveSupplierCatalogSafely(rows,savedAt);
-   if(saved)await renderSavedSupplierCatalog();
-   status.textContent=t.catalogSupplierCsv+": "+rows.length+(saved?catalogImportSummaryText(saved.summary,t):t.supplierCatalogSaveWarning);
-  }else{
-   marketCatalogRows=rows;
-   const saved=await saveMarketplaceCatalogSafely(rows,savedAt,country,currency);
-   if(saved)await renderSavedMarketplaceCatalog();
-   status.textContent=t.catalogMarketCsv+": "+rows.length+(saved?catalogImportSummaryText(saved.summary,t):t.marketplaceCatalogImportPreviewOnly);
-  }
- }catch(error){console.warn(error);status.textContent=t.catalogMatchError+" ("+error.message+")";if(which==="supplier")supplierCatalogRows=null;else marketCatalogRows=null;}
+  const parsed=parseCatalogFile(await file.text(),which),rows=parsed.map(row=>({...row,country,currency}));
+  await queueCatalogImport(rows,which,"catalogImportReview","catalogMatchStatus");
+  status.textContent=language==="ur"?"فائل کا جائزہ تیار ہے؛ محفوظ کرنے کے لیے منظوری دیں۔":"File preview is ready; approve it to save the catalogue.";
+ }catch(error){console.warn(error);status.textContent=t.catalogMatchError+" ("+error.message+")";}
  finally{input.value="";}
 }
 $("supplierCatalogCsv").addEventListener("change",()=>loadCatalogCsv("supplierCatalogCsv","supplier"));

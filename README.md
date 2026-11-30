@@ -64,6 +64,10 @@ Run it locally with `pip install -r requirements.txt` followed by `uvicorn api.m
 
 Supplier and marketplace catalogue uploads from the matcher can be saved in separate IndexedDB object stores on the current browser. The database upgrade preserves existing supplier records and adds a marketplace store. Saved catalogues can be loaded into matching only for the currently selected country and currency; marketplace records can be refreshed, exported or cleared. This is device-local storage, not account sync or a live supplier/marketplace connection. Storage failures leave the current-session preview usable and display a warning.
 
+## Catalogue import review and approval (30 November 2026)
+
+Supplier and marketplace catalogue CSV imports now show a review preview before changing the browser-local catalogue. New, changed, unchanged and incomparable price records are summarized. The user must approve to save; cancelling restores the previously loaded in-memory catalogue and leaves IndexedDB unchanged. If browser storage cannot be read, the preview labels existing-price comparisons as unavailable; approval retries storage and keeps the review open if saving fails. This remains device-local and does not create a cloud sync or live supplier connection.
+
 ## Next development milestones
 
 Completed:
