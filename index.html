@@ -998,7 +998,6 @@ $("runSupplierCatalogImport").addEventListener("click",async()=>{
   const response=await fetch("https://ai-winning.firsttodreams.workers.dev/api/v1/supplier-catalog/import",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({supplier_id:$("supplierCatalogImportId").value.trim(),country,currency,csv_content:await file.text()})});
   const result=await response.json();
   if(!response.ok)throw new Error(result.detail||("API "+response.status));
-  const country=$("country").value,currency=$("econCurrency").value;
   const rows=(result.products||[]).map(row=>({...row,country:row.country||country,currency:row.currency||currency}));
   const queued=await queueCatalogImport(rows,"supplier","supplierCatalogImportReview","supplierCatalogImportStatus");
   status.textContent=result.imported_count+t.supplierCatalogImportSuccess+result.rejected_count+t.supplierCatalogImportRejected+(queued?(language==="ur"?" منظوری سے پہلے جائزہ لیں۔":" Review the rows before approving and saving."):(language==="ur"?" کوئی درست قطار محفوظ نہیں کی گئی۔":" No valid rows were saved."));
