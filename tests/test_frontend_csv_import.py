@@ -79,9 +79,9 @@ def test_supplier_catalog_preview_survives_browser_storage_failure():
     handler_end = html.index("\n});\nrenderSavedSupplierCatalog();", handler_start)
     handler = html[handler_start:handler_end]
 
-    assert 'const saved=await saveSupplierCatalogSafely(rows,savedAt)' in handler
-    assert 'box.innerHTML=rows.length?' in handler
-    assert 't.supplierCatalogSaveWarning' in handler
+    assert 'queueCatalogImport(rows,"supplier","supplierCatalogImportReview","supplierCatalogImportStatus")' in handler
+    assert "saveSupplierCatalogSafely" not in handler
+    assert 'box.innerHTML=result.row_errors' in handler
 
     script = """
 let shouldFail = false;
