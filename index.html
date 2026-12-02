@@ -887,6 +887,10 @@ async function queueCatalogImport(rows,kind,targetId,statusId){
  const target=$(targetId),status=$(statusId),normalizedRows=rows.map(row=>({...row}));
  if(!normalizedRows.length){target.innerHTML="";return false;}
  const existingPending=pendingCatalogImports[kind];
+ if(existingPending?.saving){
+  status.textContent=language==="ur"?"پچھلی درآمد محفوظ ہو رہی ہے؛ مکمل ہونے تک انتظار کریں۔":"A catalogue import is being saved. Wait for it to finish before starting another import.";
+  return false;
+ }
  const previousRows=existingPending?existingPending.previousRows:(kind==="supplier"?supplierCatalogRows:marketCatalogRows);
  if(existingPending&&existingPending.targetId!==targetId){const previousTarget=$(existingPending.targetId);if(previousTarget)previousTarget.innerHTML="";}
  const savedAt=new Date().toISOString();
@@ -905,11 +909,13 @@ async function queueCatalogImport(rows,kind,targetId,statusId){
  return true;
 }
 async function approveCatalogImport(kind){
- const pending=pendingCatalogImports[kind];if(!pending)return false;
+ const pending=pendingCatalogImports[kind];if(!pending||pending.saving)return false;
+ pending.saving=true;
  const status=$(pending.statusId),t=translations[language];
  status.textContent=language==="ur"?"کیٹلاگ محفوظ ہو رہا ہے…":"Saving approved catalogue…";
  const saved=kind==="supplier"?await saveSupplierCatalogSafely(pending.rows,pending.savedAt):await saveMarketplaceCatalogSafely(pending.rows,pending.savedAt,pending.rows[0]?.country,pending.rows[0]?.currency);
  if(!saved){
+  pending.saving=false;
   status.textContent=language==="ur"?"محفوظ نہیں ہو سکا؛ جائزہ برقرار ہے۔ اسٹوریج چیک کرکے دوبارہ کوشش کریں۔":"Could not save the catalogue; the review is still available. Check browser storage and retry.";
   return false;
  }
@@ -921,7 +927,7 @@ async function approveCatalogImport(kind){
  return true;
 }
 function cancelCatalogImport(kind){
- const pending=pendingCatalogImports[kind];if(!pending)return false;
+ const pending=pendingCatalogImports[kind];if(!pending||pending.saving)return false;
  if(kind==="supplier")supplierCatalogRows=pending.previousRows;else marketCatalogRows=pending.previousRows;
  $(pending.targetId).innerHTML="";
  $(pending.statusId).textContent=language==="ur"?"درآمد منسوخ ہوگئی؛ محفوظ کیٹلاگ میں کوئی تبدیلی نہیں ہوئی۔":"Import cancelled; the saved catalogue was not changed.";

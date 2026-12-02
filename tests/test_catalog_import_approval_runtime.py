@@ -60,6 +60,11 @@ async function storeOperation(kind, mode, action, rows) {
   }
   if (action === "put" && mode === "readwrite") {
     if (store.failWrite) throw new Error("storage write failed");
+    if (store.blockWrite) {
+      store.writeStarted?.();
+      await new Promise(resolve => { store.releaseWrite = resolve; });
+      store.blockWrite = false;
+    }
     store.writes += 1;
     store.rows = rows.slice();
     return null;
@@ -179,6 +184,29 @@ async function renderSavedMarketplaceCatalog() {}
   stores.supplier.failRead = false;
   assert.equal(await approveCatalogImport("supplier"), true, "approval should retry storage");
   assert.equal(stores.supplier.writes, 2);
+
+  const concurrentRows = [{...supplierRows[0], product_id: "S-101"}];
+  await queueCatalogImport(concurrentRows, "supplier", "supplierReview", "supplierStatus");
+  stores.supplier.blockWrite = true;
+  let signalWriteStarted;
+  const writeStarted = new Promise(resolve => { signalWriteStarted = resolve; });
+  stores.supplier.writeStarted = signalWriteStarted;
+  const savingApproval = approveCatalogImport("supplier");
+  await writeStarted;
+  assert.equal(pendingCatalogImports.supplier.saving, true);
+  const overlappingRows = [{...supplierRows[0], product_id: "S-102"}];
+  assert.equal(
+    await queueCatalogImport(overlappingRows, "supplier", "supplierReview", "supplierStatus"),
+    false,
+    "a new import must not replace a catalogue while approval is saving"
+  );
+  assert.equal(cancelCatalogImport("supplier"), false, "a saving catalogue cannot be cancelled");
+  assert.equal(await approveCatalogImport("supplier"), false, "duplicate approval must be ignored");
+  stores.supplier.releaseWrite();
+  assert.equal(await savingApproval, true);
+  assert.equal(pendingCatalogImports.supplier, null);
+  assert.deepEqual(supplierCatalogRows, concurrentRows);
+  assert.equal(stores.supplier.writes, 3);
 
   const marketplaceRows = [{
     source: "noon",
